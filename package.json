@@ -1,0 +1,36 @@
+{
+  "name": "somiti-management-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "migrate:backup": "node scripts/migrate-backup.js",
+    "reconcile:backup": "node scripts/reconcile-backup.js",
+    "migrate:normalized": "node scripts/migrate-normalized.js",
+    "reconcile:normalized": "node scripts/reconcile-normalized.js",
+    "repair:normalized-loan-paid": "node scripts/repair-normalized-loan-paid.js",
+    "migrate:normalized-extra": "node scripts/migrate-normalized-extra.js",
+    "reconcile:normalized-extra": "node scripts/reconcile-normalized-extra.js",
+    "claims:set": "node scripts/set-firebase-claims.js",
+    "claims:list": "node scripts/list-firebase-users.js",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/routes.js && node --check src/models.js && node --check src/device-security.js && node --check src/device-routes.js && node --check src/number-routes.js && node --check src/loan-routes.js && node --check scripts/migrate-backup.js && node --check scripts/reconcile-backup.js && node --check scripts/migrate-normalized.js && node --check scripts/reconcile-normalized.js && node --check scripts/repair-normalized-loan-paid.js && node --check scripts/migrate-normalized-extra.js && node --check scripts/reconcile-normalized-extra.js && node --check scripts/set-firebase-claims.js && node --check scripts/list-firebase-users.js && node --check test/api.test.js && node --check test/replica-set.integration.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "firebase-admin": "^14.5.1",
+    "helmet": "^8.1.0",
+    "mongoose": "^8.19.1"
+  },
+  "devDependencies": {
+    "supertest": "^7.1.4"
+  }
+}
+
