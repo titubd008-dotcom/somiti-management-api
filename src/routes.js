@@ -100,6 +100,52 @@ function serialize(document) {
   return document.toJSON();
 }
 
+function parseChangeCursor(value, collections) {
+  if (value === undefined) {
+    return { type: 'timestamp', updatedAt: new Date(0) };
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, 'INVALID_CURSOR', 'since must be an ISO-8601 timestamp or change cursor.');
+  }
+  if (!value.startsWith('v1.')) {
+    const updatedAt = new Date(value);
+    if (Number.isNaN(updatedAt.getTime())) {
+      throw new ApiError(400, 'INVALID_CURSOR', 'since must be an ISO-8601 timestamp or change cursor.');
+    }
+    return { type: 'timestamp', updatedAt };
+  }
+  try {
+    const decoded = JSON.parse(Buffer.from(value.slice(3), 'base64url').toString('utf8'));
+    const updatedAt = new Date(decoded.updatedAt);
+    const collectionIndex = collections.findIndex(([entityType]) => entityType === decoded.entityType);
+    if (decoded.version !== 1 ||
+        Number.isNaN(updatedAt.getTime()) ||
+        collectionIndex < 0 ||
+        typeof decoded.entityUuid !== 'string' ||
+        decoded.entityUuid.length === 0) {
+      throw new Error('Invalid cursor fields.');
+    }
+    return {
+      type: 'change',
+      updatedAt,
+      entityType: decoded.entityType,
+      entityUuid: decoded.entityUuid,
+      collectionIndex,
+    };
+  } catch {
+    throw new ApiError(400, 'INVALID_CURSOR', 'since is not a valid change cursor.');
+  }
+}
+
+function encodeChangeCursor(change) {
+  return `v1.${Buffer.from(JSON.stringify({
+    version: 1,
+    updatedAt: new Date(change.updatedAt).toISOString(),
+    entityType: change.entityType,
+    entityUuid: change.entityUuid,
+  })).toString('base64url')}`;
+}
+
 function branchFilter(scope, requestedBranch) {
   if (requestedBranch !== undefined) {
     assertBranch(scope, requestedBranch);
@@ -706,12 +752,6 @@ export function createApiRouter({
   });
 
   router.get('/changes', requireSocietyAccess(ALL_ROLES), async (request, response) => {
-    const since = request.query.since;
-    const sinceDate = since === undefined ? new Date(0) : new Date(String(since));
-    if (Number.isNaN(sinceDate.getTime())) {
-      throw new ApiError(400, 'INVALID_CURSOR', 'since must be an ISO-8601 timestamp.');
-    }
-    const branchUuids = request.scope.branchUuids;
     const collections = [
       ['members', Member],
       ['savingsAccounts', SavingsAccount],
@@ -727,21 +767,43 @@ export function createApiRouter({
       ['memberRiskStatus', MemberRiskStatus],
       ['cashMovements', CashMovement],
     ];
+    const cursor = parseChangeCursor(request.query.since, collections);
+    const requestedLimit = request.query.limit === undefined
+      ? 100
+      : Number(request.query.limit);
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200) {
+      throw new ApiError(400, 'INVALID_LIMIT', 'limit must be an integer between 1 and 200.');
+    }
     const changes = [];
-    for (const [entityType, Model] of collections) {
+    for (let collectionIndex = 0; collectionIndex < collections.length; collectionIndex += 1) {
+      const [entityType, Model] = collections[collectionIndex];
       const filter = {
         societyCode: request.scope.societyCode,
-        updatedAt: { $gt: sinceDate },
       };
-      if (branchUuids.length > 0 && Model.schema.paths.branchUuid) {
-        filter.branchUuid = { $in: branchUuids };
+      if (request.scope.branchUuids.length > 0 && Model.schema.paths.branchUuid) {
+        filter.branchUuid = { $in: request.scope.branchUuids };
       }
-      const rows = await Model.find(filter).sort({ updatedAt: 1, _id: 1 }).limit(200);
+      if (cursor.type === 'timestamp') {
+        filter.updatedAt = { $gt: cursor.updatedAt };
+      } else if (collectionIndex < cursor.collectionIndex) {
+        filter.updatedAt = { $gt: cursor.updatedAt };
+      } else if (collectionIndex > cursor.collectionIndex) {
+        filter.updatedAt = { $gte: cursor.updatedAt };
+      } else {
+        filter.$or = [
+          { updatedAt: { $gt: cursor.updatedAt } },
+          { updatedAt: cursor.updatedAt, _id: { $gt: cursor.entityUuid } },
+        ];
+      }
+      const rows = await Model.find(filter)
+        .sort({ updatedAt: 1, _id: 1 })
+        .limit(requestedLimit + 1);
       for (const row of rows) {
         changes.push({
           entityType,
           entityUuid: row._id,
           updatedAt: row.updatedAt,
+          collectionIndex,
           data: serialize(row),
         });
       }
@@ -749,12 +811,20 @@ export function createApiRouter({
     changes.sort((left, right) => {
       const leftTime = new Date(left.updatedAt).getTime();
       const rightTime = new Date(right.updatedAt).getTime();
-      return leftTime - rightTime;
+      return leftTime - rightTime ||
+        left.collectionIndex - right.collectionIndex ||
+        (String(left.entityUuid) < String(right.entityUuid) ? -1 : 1);
     });
+    const hasMore = changes.length > requestedLimit;
+    const page = changes.slice(0, requestedLimit);
+    const lastChange = page[page.length - 1];
     const serverTime = new Date();
     return response.json({
-      data: changes,
-      cursor: serverTime.toISOString(),
+      data: page.map(({ collectionIndex, ...change }) => change),
+      cursor: lastChange
+        ? encodeChangeCursor(lastChange)
+        : request.query.since ?? new Date(0).toISOString(),
+      hasMore,
       serverTime: serverTime.toISOString(),
     });
   });

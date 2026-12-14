@@ -111,6 +111,49 @@ test('replica-set loan and device integration', { skip: !mongoUri }, async (t) =
     updatedByUid: firebaseUid,
   });
 
+  await t.test('changes feed paginates without dropping tied timestamps', async () => {
+    const updatedAt = new Date('2100-01-01T00:00:00.000Z');
+    const fixtures = Array.from({ length: 205 }, (_, index) => {
+      const uuid = randomUUID();
+      return {
+        _id: uuid,
+        societyCode,
+        branchUuid,
+        memberNumber: `PAGE-${String(index).padStart(3, '0')}`,
+        name: `Paged Member ${index}`,
+        mobile: `017${String(index).padStart(8, '0')}`,
+        joiningDate: updatedAt,
+        createdByUid: firebaseUid,
+        updatedByUid: firebaseUid,
+        createdAt: updatedAt,
+        updatedAt,
+      };
+    });
+    await apiModels.Member.collection.insertMany(fixtures);
+
+    const observed = [];
+    let since = '2099-01-01T00:00:00.000Z';
+    let hasMore = true;
+    let pageCount = 0;
+    while (hasMore) {
+      const response = await request(app)
+        .get('/v1/changes')
+        .set('Authorization', 'Bearer integration-token')
+        .query({ since, limit: 100 });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      observed.push(...response.body.data.map((change) => change.entityUuid));
+      since = response.body.cursor;
+      hasMore = response.body.hasMore;
+      pageCount += 1;
+      assert.ok(pageCount <= 3, 'pagination should finish within three pages');
+    }
+
+    assert.equal(pageCount, 3);
+    assert.equal(observed.length, 205);
+    assert.equal(new Set(observed).size, 205);
+    assert.deepEqual(new Set(observed), new Set(fixtures.map((row) => row._id)));
+  });
+
   async function createLoan({ totalPaise = 10000, loanNumber = nextNumber.body.data.number } = {}) {
     const loanUuid = randomUUID();
     const installmentUuid = randomUUID();

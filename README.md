@@ -145,6 +145,14 @@ duplicate entries across concurrent devices.
 - `POST /v1/loans/:uuid/payments`
 - `POST /v1/loan-payments/batch`
 - `POST /v1/loan-payments/:uuid/reverse`
+- `GET /v1/changes?since=<ISO timestamp or cursor>&limit=100`
+
+The changes feed is ordered and keyset-paginated (`limit` 1–200). Continue
+with the returned opaque `cursor` while `hasMore` is true; timestamp cursors
+remain accepted for the initial request. Normalized imports assign timestamps
+so legacy rows are included. For an already-imported database, first preview
+missing timestamps with `npm run backfill:normalized-timestamps`, then apply
+the metadata-only backfill with `npm run backfill:normalized-timestamps:apply`.
 
 Authenticated requests are rate limited to 120 per Firebase UID per minute by
 default; `API_RATE_LIMIT_PER_MINUTE` changes the limit. The limit is stored in
@@ -163,8 +171,9 @@ The unit tests do not need a database. The replica-set integration tests are
 skipped unless `MONGODB_TEST_URI` is set to a test-only replica set or Atlas
 database; they cover concurrent cross-device retries, device reinstallation,
 number allocation, revocation, and rollback after an injected mid-transaction
-failure. Use an isolated test database because the suite creates collections,
-indexes, and test records, then drops its generated test database.
+failure, plus changes-feed pagination across tied timestamps. Use an isolated
+test database because the suite creates collections, indexes, and test records,
+then drops its generated test database.
 
 In PowerShell, set `MONGODB_TEST_URI` to a test-only replica-set connection
 string in the current terminal before running `npm test`. Do not use a

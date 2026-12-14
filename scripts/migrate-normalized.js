@@ -55,13 +55,19 @@ function canonicalHash(value) {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+const LEGACY_IMPORT_TIMESTAMP = new Date(1);
+
 async function replaceMany(collection, rows) {
   if (rows.length === 0) return 0;
   for (let offset = 0; offset < rows.length; offset += 500) {
     const operations = rows.slice(offset, offset + 500).map((row) => ({
       replaceOne: {
         filter: { _id: row._id },
-        replacement: row,
+        replacement: {
+          ...row,
+          createdAt: row.createdAt ?? row.updatedAt ?? LEGACY_IMPORT_TIMESTAMP,
+          updatedAt: row.updatedAt ?? row.createdAt ?? LEGACY_IMPORT_TIMESTAMP,
+        },
         upsert: true,
       },
     }));

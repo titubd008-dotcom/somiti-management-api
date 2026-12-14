@@ -52,11 +52,21 @@ function paise(value) {
   return BigInt(Math.round(number * 100));
 }
 
+const LEGACY_IMPORT_TIMESTAMP = new Date(1);
+
 async function replaceMany(collection, rows) {
   if (rows.length === 0) return 0;
   for (let offset = 0; offset < rows.length; offset += 500) {
     await collection.bulkWrite(rows.slice(offset, offset + 500).map((row) => ({
-      replaceOne: { filter: { _id: row._id }, replacement: row, upsert: true },
+      replaceOne: {
+        filter: { _id: row._id },
+        replacement: {
+          ...row,
+          createdAt: row.createdAt ?? row.updatedAt ?? LEGACY_IMPORT_TIMESTAMP,
+          updatedAt: row.updatedAt ?? row.createdAt ?? LEGACY_IMPORT_TIMESTAMP,
+        },
+        upsert: true,
+      },
     })), { ordered: false });
   }
   return rows.length;
