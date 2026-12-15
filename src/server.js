@@ -44,6 +44,16 @@ async function start() {
     autoIndex: process.env.NODE_ENV !== 'production',
   });
 
+  if (process.env.NODE_ENV === 'production') {
+    try {
+      await apiModels.LoanScheme.collection.dropIndex(
+        'loan_schemes_society_name_uq',
+      );
+    } catch (error) {
+      if (error?.code !== 27) throw error;
+    }
+  }
+
   await Promise.all(Object.values(apiModels).map((model) => model.createIndexes()));
 
   const allowedOrigins = (process.env.CORS_ORIGINS ?? '')

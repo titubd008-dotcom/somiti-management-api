@@ -364,10 +364,6 @@ loanSchemeSchema.index(
   { societyCode: 1, legacyId: 1 },
   { unique: true, name: 'loan_schemes_society_legacy_uq' },
 );
-loanSchemeSchema.index(
-  { societyCode: 1, schemeName: 1 },
-  { unique: true, name: 'loan_schemes_society_name_uq' },
-);
 
 const fdrAccountSchema = new Schema({
   _id: uuidField(),
