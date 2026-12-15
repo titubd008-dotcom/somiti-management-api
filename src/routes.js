@@ -826,7 +826,17 @@ export function createApiRouter({
     const savingsPaise = requireNonNegativePaise(body.savingsPaise, 'savingsPaise');
     const dpsPaise = requireNonNegativePaise(body.dpsPaise, 'dpsPaise');
     const loanInstallmentPaise = requireNonNegativePaise(body.loanInstallmentPaise, 'loanInstallmentPaise');
-    const totalPaise = savingsPaise + dpsPaise + loanInstallmentPaise;
+    const componentTotalPaise = savingsPaise + dpsPaise + loanInstallmentPaise;
+    const totalPaise = body.totalPaise === undefined
+      ? componentTotalPaise
+      : requireNonNegativePaise(body.totalPaise, 'totalPaise');
+    if (totalPaise < componentTotalPaise) {
+      throw new ApiError(
+        400,
+        'INVALID_TOTAL',
+        'totalPaise cannot be less than the recorded collection components.',
+      );
+    }
     const existing = await DailyCollection.findById(body.uuid);
     if (existing) {
       if (existing.societyCode !== request.scope.societyCode ||
