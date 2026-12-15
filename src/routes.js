@@ -88,6 +88,20 @@ function requirePaise(value) {
   return BigInt(value);
 }
 
+function requireNonNegativePaise(value, field) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ApiError(400, 'INVALID_AMOUNT', `${field} must be a non-negative safe integer.`);
+  }
+  return BigInt(value);
+}
+
+function requireLegacyId(value, field = 'legacyId') {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new ApiError(400, 'INVALID_LEGACY_ID', `${field} must be a positive integer.`);
+  }
+  return value;
+}
+
 function requireIdempotencyKey(request) {
   const key = request.get('idempotency-key');
   if (!isUuid(key)) {
@@ -249,6 +263,8 @@ export function createApiRouter({
     CentralCollectionLedger,
     MemberRiskStatus,
     CashMovement,
+    DpsAccount,
+    DpsTransaction,
   } = models;
   const requireVersion = requireMinimumAppVersion(minimumAppVersion);
   const requireDevice = requireRegisteredDevice(models.Device);
@@ -709,12 +725,134 @@ export function createApiRouter({
     return response.json({ data: rows.map(serialize) });
   });
 
+  router.post('/dps/accounts', requireSocietyAccess([...ADMIN_ROLES, 'manager', 'collection_officer']), async (request, response) => {
+    const body = request.body ?? {};
+    assertBodySociety(request.scope, body);
+    assertUuid(body.uuid, 'uuid');
+    assertUuid(body.memberUuid, 'memberUuid');
+    assertBranch(request.scope, body.branchUuid);
+    assertDeviceBranch(request, body.branchUuid);
+    requireIdempotencyKey(request);
+    const existing = await DpsAccount.findById(body.uuid);
+    if (existing) {
+      if (existing.societyCode !== request.scope.societyCode ||
+          existing.branchUuid !== body.branchUuid) {
+        throw new ApiError(409, 'UUID_CONFLICT', 'This DPS UUID is outside the current scope.');
+      }
+      return response.status(200).json({ data: serialize(existing), replayed: true });
+    }
+    const installmentAmountPaise = requirePaise(body.installmentAmountPaise);
+    const maturityAmountPaise = requireNonNegativePaise(body.maturityAmountPaise, 'maturityAmountPaise');
+    const startDate = requireDate(body.startDate, 'startDate');
+    const maturityDate = requireDate(body.maturityDate, 'maturityDate');
+    const created = await DpsAccount.create({
+      _id: body.uuid,
+      societyCode: request.scope.societyCode,
+      branchUuid: body.branchUuid,
+      memberUuid: body.memberUuid,
+      accountNumber: requireText(body.accountNumber, 'accountNumber', 80),
+      schemeUuid: body.schemeUuid ? (assertUuid(body.schemeUuid, 'schemeUuid'), body.schemeUuid) : undefined,
+      installmentAmountPaise,
+      durationMonths: requireLegacyId(body.durationMonths, 'durationMonths'),
+      frequency: ['monthly', 'weekly'].includes(body.frequency) ? body.frequency : 'monthly',
+      profitRatePercent: Number(body.profitRatePercent ?? 0),
+      startDate,
+      maturityDate,
+      maturityAmountPaise,
+      dpsStatus: body.dpsStatus ?? 'active',
+      legacyId: requireLegacyId(body.legacyId),
+      createdByUid: request.auth.uid,
+      updatedByUid: request.auth.uid,
+    });
+    return response.status(201).json({ data: serialize(created), replayed: false });
+  });
+
+  router.post('/fdr/accounts', requireSocietyAccess([...ADMIN_ROLES, 'manager', 'accountant']), async (request, response) => {
+    const body = request.body ?? {};
+    assertBodySociety(request.scope, body);
+    assertUuid(body.uuid, 'uuid');
+    assertUuid(body.memberUuid, 'memberUuid');
+    assertBranch(request.scope, body.branchUuid);
+    assertDeviceBranch(request, body.branchUuid);
+    const operationId = requireIdempotencyKey(request);
+    const payload = {
+      _id: body.uuid,
+      societyCode: request.scope.societyCode,
+      branchUuid: body.branchUuid,
+      memberUuid: body.memberUuid,
+      accountNumber: requireText(body.accountNumber, 'accountNumber', 80),
+      principalPaise: requirePaise(body.principalPaise),
+      maturityAmountPaise: requirePaise(body.maturityAmountPaise),
+      startDate: requireDate(body.startDate, 'startDate'),
+      maturityDate: requireDate(body.maturityDate, 'maturityDate'),
+      durationMonths: requireLegacyId(body.durationMonths, 'durationMonths'),
+      profitRatePercent: Number(body.profitRatePercent),
+      fdrStatus: body.fdrStatus ?? 'active',
+      legacyId: requireLegacyId(body.legacyId),
+      createdByUid: request.auth.uid,
+      updatedByUid: request.auth.uid,
+    };
+    if (!Number.isFinite(payload.profitRatePercent) || payload.profitRatePercent < 0) {
+      throw new ApiError(400, 'INVALID_RATE', 'profitRatePercent must be a non-negative number.');
+    }
+    const existing = await FdrAccount.findById(payload._id);
+    if (existing) {
+      if (existing.societyCode !== payload.societyCode ||
+          existing.branchUuid !== payload.branchUuid) {
+        throw new ApiError(409, 'UUID_CONFLICT', 'This FDR UUID is outside the current scope.');
+      }
+      return response.status(200).json({ data: serialize(existing), replayed: true });
+    }
+    const created = await FdrAccount.create(payload);
+    return response.status(201).json({ data: serialize(created), replayed: false });
+  });
+
   router.get('/collections/daily', requireSocietyAccess(ACCOUNT_READ_ROLES), async (request, response) => {
     const rows = await DailyCollection.find({
       societyCode: request.scope.societyCode,
       branchUuid: branchFilter(request.scope, request.query.branchUuid),
     }).sort({ collectionDate: -1, _id: 1 }).limit(100);
     return response.json({ data: rows.map(serialize) });
+  });
+
+  router.post('/collections/daily', requireSocietyAccess(TRANSACTION_WRITE_ROLES), async (request, response) => {
+    const body = request.body ?? {};
+    assertBodySociety(request.scope, body);
+    assertUuid(body.uuid, 'uuid');
+    assertUuid(body.memberUuid, 'memberUuid');
+    assertBranch(request.scope, body.branchUuid);
+    assertDeviceBranch(request, body.branchUuid);
+    requireIdempotencyKey(request);
+    const savingsPaise = requireNonNegativePaise(body.savingsPaise, 'savingsPaise');
+    const dpsPaise = requireNonNegativePaise(body.dpsPaise, 'dpsPaise');
+    const loanInstallmentPaise = requireNonNegativePaise(body.loanInstallmentPaise, 'loanInstallmentPaise');
+    const totalPaise = savingsPaise + dpsPaise + loanInstallmentPaise;
+    const existing = await DailyCollection.findById(body.uuid);
+    if (existing) {
+      if (existing.societyCode !== request.scope.societyCode ||
+          existing.branchUuid !== body.branchUuid) {
+        throw new ApiError(409, 'UUID_CONFLICT', 'This collection UUID is outside the current scope.');
+      }
+      return response.status(200).json({ data: serialize(existing), replayed: true });
+    }
+    const created = await DailyCollection.create({
+      _id: body.uuid,
+      societyCode: request.scope.societyCode,
+      branchUuid: body.branchUuid,
+      memberUuid: body.memberUuid,
+      receiptNumber: requireText(body.receiptNumber, 'receiptNumber', 80),
+      collectionDate: requireDate(body.collectionDate, 'collectionDate'),
+      collectionTime: requireText(body.collectionTime, 'collectionTime', 8),
+      savingsPaise,
+      dpsPaise,
+      loanInstallmentPaise,
+      totalPaise,
+      transactionStatus: body.transactionStatus ?? 'posted',
+      deviceCode: request.device.deviceCode,
+      legacyId: requireLegacyId(body.legacyId),
+      createdByUid: request.auth.uid,
+    });
+    return response.status(201).json({ data: serialize(created), replayed: false });
   });
 
   router.get('/collections/holidays', requireSocietyAccess(ALL_ROLES), async (request, response) => {
@@ -756,6 +894,8 @@ export function createApiRouter({
       ['members', Member],
       ['savingsAccounts', SavingsAccount],
       ['savingsTransactions', SavingsTransaction],
+      ['dpsAccounts', DpsAccount],
+      ['dpsTransactions', DpsTransaction],
       ['loans', models.Loan],
       ['loanInstallments', models.LoanInstallment],
       ['loanPaymentLedger', models.LoanPaymentLedger],

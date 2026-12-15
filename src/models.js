@@ -147,6 +147,55 @@ savingsTransactionSchema.index(
   },
 );
 
+const dpsAccountSchema = new Schema({
+  _id: uuidField(),
+  societyCode: { type: String, required: true, immutable: true, index: true },
+  branchUuid: { type: String, required: true, immutable: true, validate: isUuid },
+  memberUuid: { type: String, required: true, immutable: true, validate: isUuid },
+  accountNumber: { type: String, required: true, trim: true, maxlength: 80 },
+  schemeUuid: { type: String, immutable: true, validate: isUuid },
+  installmentAmountPaise: { type: moneyPaise, required: true, min: 1n },
+  durationMonths: { type: Number, required: true, min: 1 },
+  frequency: { type: String, required: true, enum: ['monthly', 'weekly'], default: 'monthly' },
+  profitRatePercent: { type: Number, required: true, min: 0, default: 0 },
+  startDate: { type: Date, required: true },
+  maturityDate: { type: Date, required: true },
+  maturityAmountPaise: { type: moneyPaise, required: true, min: 0n, default: 0n },
+  dpsStatus: { type: String, enum: ['active', 'matured', 'closed', 'earlyClosed'], default: 'active' },
+  legacyId: { type: Number, required: true, immutable: true },
+  createdByUid: { type: String, required: true, immutable: true },
+  updatedByUid: { type: String, required: true },
+  version: { type: Number, required: true, default: 1, min: 1 },
+  deletedAt: { type: Date, default: null },
+}, commonOptions('dpsAccounts'));
+dpsAccountSchema.index(
+  { societyCode: 1, accountNumber: 1 },
+  { unique: true, name: 'dps_accounts_society_number_uq' },
+);
+dpsAccountSchema.index(
+  { societyCode: 1, branchUuid: 1, memberUuid: 1, deletedAt: 1 },
+  { name: 'dps_accounts_member_branch' },
+);
+
+const dpsTransactionSchema = new Schema({
+  _id: uuidField(),
+  societyCode: { type: String, required: true, immutable: true, index: true },
+  branchUuid: { type: String, required: true, immutable: true, validate: isUuid },
+  accountUuid: { type: String, required: true, immutable: true, validate: isUuid },
+  memberUuid: { type: String, required: true, immutable: true, validate: isUuid },
+  transactionNumber: { type: String, required: true, immutable: true, maxlength: 80 },
+  transactionDate: { type: Date, required: true, immutable: true },
+  amountPaise: { type: moneyPaise, required: true, immutable: true, min: 1n },
+  installmentNumber: { type: Number, required: true, immutable: true, min: 1 },
+  transactionStatus: { type: String, required: true, immutable: true, enum: ['posted', 'reversed', 'cancelled'], default: 'posted' },
+  legacyId: { type: Number, required: true, immutable: true },
+  createdByUid: { type: String, required: true, immutable: true },
+}, commonOptions('dpsTransactions'));
+dpsTransactionSchema.index(
+  { societyCode: 1, transactionNumber: 1 },
+  { unique: true, name: 'dps_transactions_society_number_uq' },
+);
+
 const deviceSchema = new Schema({
   _id: { type: String, default: randomUUID, immutable: true, validate: isUuid },
   societyCode: { type: String, required: true, immutable: true },
@@ -560,6 +609,8 @@ export const CollectionHoliday = mongoose.models.CollectionHoliday ?? mongoose.m
 export const CentralCollectionLedger = mongoose.models.CentralCollectionLedger ?? mongoose.model('CentralCollectionLedger', centralCollectionLedgerSchema);
 export const MemberRiskStatus = mongoose.models.MemberRiskStatus ?? mongoose.model('MemberRiskStatus', memberRiskStatusSchema);
 export const CashMovement = mongoose.models.CashMovement ?? mongoose.model('CashMovement', cashMovementSchema);
+export const DpsAccount = mongoose.models.DpsAccount ?? mongoose.model('DpsAccount', dpsAccountSchema);
+export const DpsTransaction = mongoose.models.DpsTransaction ?? mongoose.model('DpsTransaction', dpsTransactionSchema);
 
 export const apiModels = {
   Member,
@@ -581,5 +632,7 @@ export const apiModels = {
   CentralCollectionLedger,
   MemberRiskStatus,
   CashMovement,
+  DpsAccount,
+  DpsTransaction,
 };
 
